@@ -35,6 +35,8 @@ struct PaceSnapshot {
     let expectedPercent: Double
     let daySeed: DaySeed
     let dayNote: String
+    /// Конец оплаченного периода из биллинга. nil, если план его не прислал.
+    let renewsAt: Date?
 
     /// 0-based index текущего дня в цикле.
     var todayIndex: Int { max(0, daysElapsedIncludingToday - 1) }
@@ -65,7 +67,8 @@ enum Pace {
         summary: UsageSummary,
         todayTotalPct: Double,
         todayApiPct: Double,
-        daySeed: DaySeed = .firstSample
+        daySeed: DaySeed = .firstSample,
+        renewsAt: Date? = nil
     ) throws -> PaceSnapshot {
         guard let start = parseDate(summary.billingCycleStart),
               let end = parseDate(summary.billingCycleEnd) else {
@@ -126,6 +129,8 @@ enum Pace {
             dayNote = "старт дня ≈ оценка на полночь (не было ночного снимка)"
         case .firstSample:
             dayNote = "учёт с первого опроса сегодня (ранний расход мог потеряться)"
+        case .refilled:
+            dayNote = "счётчик обнулили внутри окна, даты окна — из биллинга"
         }
 
         return PaceSnapshot(
@@ -152,7 +157,8 @@ enum Pace {
             status: status,
             expectedPercent: expected,
             daySeed: daySeed,
-            dayNote: dayNote
+            dayNote: dayNote,
+            renewsAt: renewsAt
         )
     }
 }

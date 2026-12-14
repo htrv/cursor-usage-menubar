@@ -43,8 +43,11 @@ enum PromExport {
         gauge("cursor_usage_days_remaining", "Days after today until the window ends.", id, Double(snapshot.daysRemainingAfterToday))
         gauge("cursor_usage_cycle_start_seconds", "Start of the included-usage window, unix seconds.", id, snapshot.cycleStart.timeIntervalSince1970)
         gauge("cursor_usage_cycle_end_seconds", "End of the included-usage window, unix seconds.", id, snapshot.cycleEnd.timeIntervalSince1970)
+        if let renew = snapshot.renewsAt {
+            gauge("cursor_usage_renews_at_seconds", "Paid period end from billing, unix seconds. Not the included-window end.", id, renew.timeIntervalSince1970)
+        }
         gauge("cursor_usage_pace", "0 below even pace, 1 on pace, 2 above. Label-free so the history stays one series.", id, paceCode(snapshot.status))
-        gauge("cursor_usage_day_seed", "0 yesterday snapshot, 1 linear midnight estimate, 2 first sample of the window.", id, daySeedCode(snapshot.daySeed))
+        gauge("cursor_usage_day_seed", "0 yesterday snapshot, 1 linear midnight estimate, 2 first sample of the window, 3 pool refilled mid-window.", id, daySeedCode(snapshot.daySeed))
         if let used = snapshot.used {
             gauge("cursor_usage_used", "Plan units used. Absent when the live API does not report a counter.", id, used)
         }
@@ -98,6 +101,7 @@ enum PromExport {
         case .yesterdayLast: return 0
         case .midnightEstimate: return 1
         case .firstSample: return 2
+        case .refilled: return 3
         }
     }
 

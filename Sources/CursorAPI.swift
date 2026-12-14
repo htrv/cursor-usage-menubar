@@ -36,6 +36,14 @@ struct UsageSummary: Codable {
     }
 }
 
+/// Поля, которые биллинг отдал в этом опросе. Даты не достраиваются.
+struct BillingFacts: Sendable {
+    var includedReset: Date?
+    var renewsAt: Date?
+    var planName: String?
+    var includedPeriod: String?
+}
+
 struct CurrentPeriodUsage: Codable {
     /// Эпоха в миллисекундах строкой, либо ISO-8601.
     let billingCycleStart: String
@@ -95,18 +103,43 @@ extension UsageSummary {
         guard let da = Pace.parseDate(a), let db = Pace.parseDate(b) else { return false }
         return abs(da.timeIntervalSince(db)) < 2
     }
+
+    /// Конец included-окна и имя плана — из `get-plan-info`, если он ответил.
+    /// Старт окна остаётся тем, что отдал period usage. Ничего не вычитаем.
+    func applying(_ facts: BillingFacts?) -> UsageSummary {
+        guard let facts else { return self }
+        let end = facts.includedReset.map(Self.isoString) ?? billingCycleEnd
+        let membership = facts.planName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let name = (membership?.isEmpty == false) ? membership : membershipType
+        return UsageSummary(
+            billingCycleStart: billingCycleStart,
+            billingCycleEnd: end,
+            membershipType: name,
+            individualUsage: individualUsage
+        )
+    }
+
+    private static func isoString(_ date: Date) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        return f.string(from: date)
+    }
 }
 
 enum CursorAPI {
     private static let usageURL = URL(string: "https://cursor.com/api/usage-summary")!
     private static let periodURL = URL(string: "https://cursor.com/api/dashboard/get-current-period-usage")!
     private static let eventsURL = URL(string: "https://cursor.com/api/dashboard/get-aggregated-usage-events")!
+    private static let planURL = URL(string: "https://cursor.com/api/dashboard/get-plan-info")!
 
     struct FetchResult {
         let summary: UsageSummary
         let via: String
         /// Накопительный расход по моделям. nil, если этот запрос не удался: прошлый удачный снимок не затираем.
         let models: ModelUsageReport?
+        /// nil, если `get-plan-info` не ответил. Окно тогда берётся из period usage.
+        let billing: BillingFacts?
     }
 
     /// Сумма по имени модели, без разбиения по tier: одна линия в истории.
@@ -134,8 +167,10 @@ enum CursorAPI {
                 let summary = try await fetchOnce(auth: auth, proxy: proxy)
                 let merged = try await overlayPeriod(summary, auth: auth, proxy: proxy)
                 let models = try? await fetchModels(auth: auth, proxy: proxy)
+                let billing = try? await fetchBilling(auth: auth, proxy: proxy)
+                let aligned = merged.applying(billing)
                 let via = proxy.map { $0.description } ?? "напрямую"
-                return FetchResult(summary: merged, via: via, models: models)
+                return FetchResult(summary: aligned, via: via, models: models, billing: billing)
             } catch let err as AppError {
                 // До сервера дошли — прокси/direct ок, дальше не перебирать.
                 if case .network(let msg) = err, msg.hasPrefix("HTTP ") {
@@ -175,6 +210,31 @@ enum CursorAPI {
         } catch {
             throw AppError.parse("JSON: \(error.localizedDescription)")
         }
+    }
+
+    /// `get-plan-info`: имя плана, сброс included и дата продления как есть.
+    private static func fetchBilling(auth: TokenProvider.Auth, proxy: ProxyResolver.HTTPProxy?) async throws -> BillingFacts {
+        var request = URLRequest(url: planURL)
+        request.httpMethod = "POST"
+        request.httpBody = Data("{}".utf8)
+        request.setValue(auth.sessionCookie, forHTTPHeaderField: "Cookie")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("https://cursor.com", forHTTPHeaderField: "Origin")
+        applyCommon(&request, proxy: proxy)
+        let data = try await perform(request, proxy: proxy)
+        let plan = try JSONDecoder().decode(PlanInfoBody.self, from: data)
+        let info = plan.planInfo
+        return BillingFacts(
+            includedReset: info?.includedUsageResetsAt.flatMap(epochDate),
+            renewsAt: (info?.renewsAt ?? info?.billingCycleEnd).flatMap(epochDate),
+            planName: info?.planName,
+            includedPeriod: info?.includedUsagePeriod
+        )
+    }
+
+    private static func epochDate(_ raw: String) -> Date? {
+        guard let ms = Double(raw), ms > 1_000_000_000_000 else { return Pace.parseDate(raw) }
+        return Date(timeIntervalSince1970: ms / 1000)
     }
 
     private static func fetchPeriod(auth: TokenProvider.Auth, proxy: ProxyResolver.HTTPProxy?) async throws -> CurrentPeriodUsage {
@@ -245,6 +305,17 @@ enum CursorAPI {
         }
         return data
     }
+}
+
+private struct PlanInfoBody: Decodable {
+    struct Info: Decodable {
+        let planName: String?
+        let billingCycleEnd: String?
+        let includedUsagePeriod: String?
+        let includedUsageResetsAt: String?
+        let renewsAt: String?
+    }
+    let planInfo: Info?
 }
 
 private struct AggregatedUsageEvents: Decodable {

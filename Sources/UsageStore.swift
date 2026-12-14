@@ -47,18 +47,28 @@ final class UsageStore: ObservableObject {
                   let cycleEnd = Pace.parseDate(summary.billingCycleEnd) else {
                 throw AppError.parse("не разобрать даты цикла")
             }
+            let renew = result.billing?.renewsAt
+            let billingKey = [
+                summary.membershipType ?? "",
+                String(Int(cycleStart.timeIntervalSince1970.rounded())),
+                String(Int(cycleEnd.timeIntervalSince1970.rounded())),
+                renew.map { String(Int($0.timeIntervalSince1970.rounded())) } ?? "",
+                result.billing?.includedPeriod ?? "",
+            ].joined(separator: "|")
             let deltas = history.record(
                 totalPercent: total,
                 apiPercent: api,
                 used: plan?.used,
                 cycleStart: cycleStart,
-                cycleEnd: cycleEnd
+                cycleEnd: cycleEnd,
+                billingKey: billingKey
             )
             let snap = try Pace.compute(
                 summary: summary,
                 todayTotalPct: deltas.todayTotal,
                 todayApiPct: deltas.todayApi,
-                daySeed: deltas.seededFrom
+                daySeed: deltas.seededFrom,
+                renewsAt: renew
             )
             pace = snap
             errorText = nil

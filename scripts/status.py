@@ -15,6 +15,7 @@ CURSOR_SETTINGS = Path.home() / "Library/Application Support/Cursor/User/setting
 APP_SETTINGS = Path.home() / "Library/Application Support/cursor-usage-menubar/settings.json"
 URL = "https://cursor.com/api/usage-summary"
 PERIOD_URL = "https://cursor.com/api/dashboard/get-current-period-usage"
+SAFE_STORAGE_PREFIX = "cursor-safe-storage:v1:"
 
 
 def jwt_sub(token: str) -> str:
@@ -22,6 +23,67 @@ def jwt_sub(token: str) -> str:
     part += "=" * (-len(part) % 4)
     payload = json.loads(base64.urlsafe_b64decode(part))
     return payload["sub"]
+
+
+def _cursor_safe_storage_password() -> str:
+    import subprocess
+
+    return subprocess.check_output(
+        [
+            "security",
+            "find-generic-password",
+            "-w",
+            "-s",
+            "Cursor Safe Storage",
+            "-a",
+            "Cursor",
+        ],
+        text=True,
+    ).rstrip("\n")
+
+
+def decode_access_token(raw: str) -> str:
+    """Plain JWT as-is; Cursor 3.x envelope → Electron safeStorage v10 JWT."""
+    if raw.count(".") >= 2:
+        return raw
+    if not raw.startswith(SAFE_STORAGE_PREFIX):
+        raise SystemExit("accessToken не JWT")
+    blob = base64.b64decode(raw[len(SAFE_STORAGE_PREFIX) :])
+    if blob[:3] != b"v10":
+        raise SystemExit(f"неизвестный формат safeStorage ({blob[:3]!r}), нужен v10")
+    import hashlib
+    import subprocess
+    import tempfile
+
+    password = _cursor_safe_storage_password()
+    key = hashlib.pbkdf2_hmac("sha1", password.encode(), b"saltysalt", 1003, dklen=16)
+    iv = b" " * 16
+    with tempfile.NamedTemporaryFile(delete=False) as tmp:
+        tmp.write(blob[3:])
+        tmp_path = tmp.name
+    try:
+        pt = subprocess.check_output(
+            [
+                "openssl",
+                "enc",
+                "-d",
+                "-aes-128-cbc",
+                "-K",
+                key.hex(),
+                "-iv",
+                iv.hex(),
+                "-in",
+                tmp_path,
+            ]
+        )
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit(f"AES decrypt failed: {exc}") from exc
+    finally:
+        os.unlink(tmp_path)
+    token = pt.decode("utf-8").strip()
+    if token.count(".") < 2:
+        raise SystemExit("после расшифровки не JWT")
+    return token
 
 
 def parse_http_proxy(raw: str):
@@ -132,7 +194,7 @@ def main() -> None:
     ).fetchone()
     if not row:
         raise SystemExit("нет accessToken")
-    token = row[0]
+    token = decode_access_token(row[0])
     sub = jwt_sub(token)
     cookie = "WorkosCursorSessionToken=" + urllib.parse.quote(f"{sub}::{token}", safe="")
 

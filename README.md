@@ -45,8 +45,10 @@ open ~/Applications/"Cursor Usage.app"
 ## Как приложение подключается к вашему usage
 
 1. Cursor IDE после логина хранит OAuth‑токен в своей локальной базе:
-   `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`, таблица `ItemTable`, ключ `cursorAuth/accessToken` (JWT).
-2. Приложение открывает базу **только на чтение**, достаёт токен и `sub` из его payload.
+   `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`, таблица `ItemTable`, ключ `cursorAuth/accessToken`.
+   В Cursor 3.x значение часто обёрнуто в `cursor-safe-storage:v1:` (Electron safeStorage v10);
+   приложение расшифровывает его через Keychain `Cursor Safe Storage` / `Cursor` и получает JWT.
+2. Приложение открывает базу **только на чтение**, достаёт токен и `sub` из JWT payload.
 3. Из них собирается cookie `WorkosCursorSessionToken=<sub>::<jwt>` — та же, что ставит браузер на cursor.com.
 4. С этой cookie приложение читает два ответа:
    - `POST https://cursor.com/api/dashboard/get-current-period-usage` — живой процент included и границы окна. На объединённом плане окно короткое (неделя), Auto и именные модели сидят в одном проценте.

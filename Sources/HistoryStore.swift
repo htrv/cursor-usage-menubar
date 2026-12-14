@@ -4,6 +4,8 @@ enum DaySeed: String, Codable {
     case yesterdayLast
     case midnightEstimate
     case firstSample
+    /// Пул обнулили внутри того же окна (новая подписка). База дня — ноль.
+    case refilled
 }
 
 /// Persists per-day baselines so we can compute today's spend delta.
@@ -69,10 +71,11 @@ struct HistoryStore {
         apiPercent: Double,
         used: Double?,
         cycleStart: Date,
-        cycleEnd: Date
+        cycleEnd: Date,
+        billingKey: String
     ) -> RecordResult {
         let key = dayKey()
-        let cycleKey = String(Int(cycleStart.timeIntervalSince1970.rounded()))
+        let cycleKey = billingKey
         var file = load()
 
         let cycleChanged = file.baseline?.cycleStart != cycleKey
@@ -106,6 +109,20 @@ struct HistoryStore {
                     forceMidnight: true
                 )
             }
+        }
+
+        // Процент упал внутри тех же дат или вместе со сменой плана: старая база дня больше не про этот пул.
+        let reference = file.last?.totalPercentUsed ?? file.baseline?.totalPercentUsed ?? totalPercent
+        if reference - totalPercent > 15 {
+            file.baseline = DayBaseline(
+                dayKey: key,
+                totalPercentUsed: 0,
+                apiPercentUsed: 0,
+                used: nil,
+                seededFrom: .refilled,
+                createdAt: Date(),
+                cycleStart: cycleKey
+            )
         }
 
         let base = file.baseline!

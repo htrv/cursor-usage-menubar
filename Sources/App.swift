@@ -182,8 +182,13 @@ struct CycleHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Подписка с \(short(pace.cycleStart)) → \(short(pace.cycleEnd))")
+            Text("Included \(short(pace.cycleStart)) → \(short(pace.cycleEnd))")
                 .font(.subheadline.weight(.semibold))
+            if let renew = pace.renewsAt, abs(renew.timeIntervalSince(pace.cycleEnd)) > 3600 {
+                Text("Оплата до \(short(renew))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Text("Прошло \(pace.daysElapsedIncludingToday) дн · осталось \(pace.daysRemainingAfterToday) дн · всего \(pace.daysTotal)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
